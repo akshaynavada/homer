@@ -34,7 +34,7 @@ test('resequence keeps order for small sibling lists', () => {
   assert.equal(new Set(keys).size, keys.length);
 });
 
-test('resequence keeps order for large sibling lists', { todo: 'known bug: keys wrap around the alphabet after 16 siblings' }, () => {
+test('resequence keeps order for large sibling lists', () => {
   const keys = resequence(new Array(40).fill(''));
   assert.deepEqual([...keys].sort(), keys);
 });
