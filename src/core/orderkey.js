@@ -38,13 +38,14 @@ export function keyBetween(prevKey, nextKey) {
 // Re-space an ordered list of sibling keys so every neighbour has room.
 // Returns an array of keys, one per input position, in order.
 export function resequence(keys) {
-  // Produce evenly spaced keys using the full alphabet span.
   const n = keys.length;
   if (n === 0) return [];
-  const out = [];
-  for (let i = 0; i < n; i++) {
-    // Use a wide stride so future inserts fit between any two.
-    out.push(ALPHABET[(i * 4) % ALPHABET.length] + String(i).padStart(4, '0'));
-  }
-  return out;
+  const width = toBase62(n).length;
+  return keys.map((_, i) => 'a' + toBase62(i + 1).padStart(width, '0'));
+}
+
+function toBase62(num) {
+  let s = '';
+  do { s = ALPHABET[num % ALPHABET.length] + s; num = Math.floor(num / ALPHABET.length); } while (num > 0);
+  return s;
 }
