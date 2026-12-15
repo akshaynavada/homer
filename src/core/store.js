@@ -1,0 +1,231 @@
+// F1: sync-native project model on Yjs.
+// One Y.Doc per project. Node metadata (title, orderKey, parentId, type)
+// lives in a Y.Map; each document's body is a Y.Text so concurrent edits
+// merge at the character level. Order keys are fractional strings so
+// reordering writes only a small delta.
+
+import * as Y from 'yjs';
+
+let idCounter = 0;
+function makeId() {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
+  return 'n' + Date.now().toString(36) + '-' + (idCounter++).toString(36);
+}
+
+export class Project {
+  constructor(opts = {}) {
+    this.doc = opts.doc || new Y.Doc();
+    this.clientId = opts.clientId ?? makeClientSeed();
+    this.nodes = this.doc.getMap('nodes'); // id -> {orderKey, parentId, type, title, ...}
+    this.bodies = this.doc.getMap('bodies'); // id -> Y.Text
+    this.meta = this.doc.getMap('meta'); // project title, word target
+    this.snapshots = this.doc.getMap('snapshots'); // id -> {created, textHash, body}
+    this.comments = this.doc.getMap('comments'); // id -> {anchorStart, anchorEnd, text, author, createdAt}
+
+    this._listeners = new Map();
+    this._onChange = null;
+    this.doc.on('update', (update, origin) => {
+      if (origin === 'local-ui') return;
+      const fn = this._onChange;
+      if (fn) fn(update, origin);
+    });
+  }
+
+  onChange(fn) { this._onChange = fn; }
+
+  on(event, fn) {
+    if (!this._listeners.has(event)) this._listeners.set(event, new Set());
+    this._listeners.get(event).add(fn);
+    return () => { this._listeners.get(event).delete(fn); };
+  }
+
+  emit(event, payload) {
+    const set = this._listeners.get(event);
+    if (set) for (const fn of set) fn(payload);
+  }
+
+  // ---- node tree ----
+
+  createNode({ type = 'document', parentId = null, title = '', text = '' } = {}) {
+    const id = makeId();
+    const key = this._nextOrderKey(parentId);
+    this.nodes.set(id, {
+      orderKey: key,
+      parentId: parentId || null,
+      type,
+      title,
+      synopsis: '',
+      label: 'None',
+      status: 'To Do',
+      wordTarget: 0,
+    });
+    const body = new Y.Text();
+    this.bodies.set(id, body);
+    if (text) body.insert(0, text);
+    this.emit('node:create', { id, node: this.getNode(id) });
+    return id;
+  }
+
+  getNode(id) {
+    const meta = this.nodes.get(id);
+    return meta ? { id, ...meta.toJSON() } : null;
+  }
+
+  // Soft delete: move the node (and its subtree) under Trash.
+  deleteNode(id) {
+    const node = this.getNode(id);
+    if (!node) return;
+    const trash = this.ensureRoot('Trash');
+    Y.transact(this.doc, () => {
+      const meta = this.nodes.get(id);
+      if (meta) { meta.parentId = trash; meta.orderKey = this._nextOrderKey(trash); }
+    });
+    this.emit('node:delete', { id });
+  }
+
+  childrenOf(parentId) {
+    const out = [];
+    for (const [id, meta] of this.nodes.entries()) {
+      const m = meta.toJSON();
+      if ((m.parentId || null) === (parentId || null)) out.push({ id, ...m });
+    }
+    out.sort((a, b) => (a.orderKey < b.orderKey ? -1 : a.orderKey > b.orderKey ? 1 : 0));
+    return out;
+  }
+
+  _nextOrderKey(parentId) {
+    const sibs = this.childrenOf(parentId);
+    const last = sibs[sibs.length - 1];
+    return last ? last.orderKey + FIRST_CHAR : FIRST_KEY;
+  }
+
+  // Move a node among siblings; beforeId=null means "append at end".
+  moveNode(id, { beforeId = null, parentId = null } = {}) {
+    const node = this.getNode(id);
+    if (!node) return;
+    const targetParent = parentId === null ? node.parentId : parentId;
+    let key;
+    if (beforeId) {
+      const before = this.getNode(beforeId);
+      if (!before) return;
+      const sibs = this.childrenOf(targetParent).filter((s) => s.id !== id);
+      const idx = sibs.findIndex((s) => s.id === beforeId);
+      const prevKey = idx > 0 ? sibs[idx - 1].orderKey : '';
+      const nextKey = sibs[idx] ? sibs[idx].orderKey : '';
+      key = keyBetween(prevKey, nextKey);
+      if (key === null) {
+        // No gap: resequence siblings, then place between the new neighbours.
+        const spaced = resequence(sibs.map((s) => s.orderKey));
+        Y.transact(this.doc, () => {
+          sibs.forEach((s, i) => { this.nodes.get(s.id)?.set('orderKey', spaced[i]); });
+        });
+        key = keyBetween(prevKey === '' ? '' : spaced[idx - 1], spaced[idx]) || spaced[idx] + 'a';
+      }
+    } else {
+      key = this._nextOrderKey(targetParent);
+    }
+    Y.transact(this.doc, () => {
+      const meta = this.nodes.get(id);
+      if (meta) { meta.parentId = targetParent; meta.orderKey = key; }
+    });
+    this.emit('node:move', { id, parentId: targetParent, orderKey: key });
+  }
+
+  ensureRoot(name) {
+    const roots = this.meta.get('roots');
+    const existing = roots && roots.get(name);
+    if (existing) return existing;
+    const id = makeId();
+    Y.transact(this.doc, () => {
+      if (!this.meta.get('roots')) this.meta.set('roots', new Y.Map());
+      this.meta.get('roots').set(name, id);
+    });
+    this.createNode({ type: 'folder', title: name, parentId: null });
+    // The created node's parentId is null; mark it as a named root.
+    const meta = this.nodes.get(id);
+    if (meta) meta.set('rootName', name);
+    return id;
+  }
+
+  rootIdByName(name) {
+    const roots = this.meta.get('roots');
+    return roots ? roots.get(name) : null;
+  }
+
+  // ---- content ----
+
+  content(id) {
+    const t = this.bodies.get(id);
+    return t ? t.toString() : '';
+  }
+
+  // Apply a text change as a minimal Y.Text edit so remote clients merge cleanly.
+  applyTextChange(id, oldText, newText) {
+    const t = this.bodies.get(id);
+    if (!t) return;
+    // Compute common prefix/suffix, then replace the middle.
+    let prefix = 0;
+    const max = Math.min(oldText.length, newText.length);
+    while (prefix < max && oldText[prefix] === newText[prefix]) prefix++;
+    let suffix = 0;
+    while (
+      suffix < Math.min(oldText.length, newText.length) - prefix &&
+      oldText[oldText.length - 1 - suffix] === newText[newText.length - 1 - suffix]
+    ) suffix++;
+    const delCount = oldText.length - prefix - suffix;
+    const insText = newText.slice(prefix, newText.length - suffix);
+    Y.transact(this.doc, () => {
+      if (delCount > 0) t.delete(prefix, delCount);
+      if (insText) t.insert(prefix, insText);
+    }, 'local-ui');
+  }
+
+  // ---- sync hooks ----
+
+  applyRemote(update) {
+    Y.applyUpdate(this.doc, update, 'remote');
+    this.emit('remote:update');
+  }
+
+  localUpdate() {
+    return Y.encodeStateAsUpdate(this.doc);
+  }
+
+  // ---- open-format mirror exports ----
+
+  exportMarkdown() {
+    const lines = [];
+    const walk = (parentId, depth) => {
+      for (const n of this.childrenOf(parentId)) {
+        const hashes = '#'.repeat(Math.min(3, depth + 1));
+        lines.push(hashes + ' ' + (n.title || 'Untitled'));
+        const text = this.content(n.id);
+        if (text.trim()) lines.push(text);
+        if (n.type === 'folder') walk(n.id, depth + 1);
+      }
+    };
+    const draft = this.rootIdByName('Draft');
+    if (draft) walk(draft, 0);
+    return lines.join('\n\n');
+  }
+
+  exportJSON() {
+    const nodes = [];
+    for (const [id, meta] of this.nodes.entries()) {
+      nodes.push({ id, ...meta.toJSON(), text: this.content(id) });
+    }
+    return JSON.stringify({ title: this.meta.get('title') || 'Untitled', nodes }, null, 2);
+  }
+}
+
+// Order-key constants live here so bundle order never matters.
+const FIRST_KEY = '0';
+const FIRST_CHAR = '0';
+
+function makeClientSeed() {
+  return Math.floor(Math.random() * 0xffffffff);
+}
+
+// Re-exported helpers so consumers only import from store.js.
+import { keyBetween, resequence } from './orderkey.js';
+export { keyBetween };

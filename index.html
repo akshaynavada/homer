@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Homer — Editor + Binder</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <!-- LEFT: Binder tree -->
+    <aside class="binder" id="binder">
+      <div class="binder-header">
+        <span class="binder-title">Binder</span>
+        <div class="binder-actions">
+          <button id="btn-add-folder" title="New folder">📁+</button>
+          <button id="btn-add-doc" title="New text">📄+</button>
+        </div>
+      </div>
+      <div class="binder-tree" id="binder-tree"></div>
+    </aside>
+
+    <!-- RIGHT: Editor -->
+    <main class="editor-pane">
+      <div class="editor-toolbar">
+        <button data-cmd="bold" title="Bold"><b>B</b></button>
+        <button data-cmd="italic" title="Italic"><i>I</i></button>
+        <button data-cmd="underline" title="Underline"><u>U</u></button>
+        <button data-cmd="insertUnorderedList" title="List">• List</button>
+        <button data-cmd="insertOrderedList" title="Numbered list">1. List</button>
+        <span class="spacer"></span>
+        <span id="word-count" class="word-count">0 words</span>
+      </div>
+      <div class="editor-title" id="doc-title" contenteditable="true" data-placeholder="Untitled">Untitled</div>
+      <div class="editor" id="editor" contenteditable="true" data-placeholder="Start writing…"></div>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
