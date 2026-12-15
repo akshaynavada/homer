@@ -38,3 +38,50 @@ test('resequence keeps order for large sibling lists', () => {
   const keys = resequence(new Array(40).fill(''));
   assert.deepEqual([...keys].sort(), keys);
 });
+
+// Sizes exercised by the resequence acceptance tests below.
+const RESEQUENCE_SIZES = [0, 1, 2, 16, 17, 62, 63, 500, 5000];
+
+test('resequence returns exactly n keys for every tested size', () => {
+  for (const n of RESEQUENCE_SIZES) {
+    const keys = resequence(new Array(n).fill(''));
+    assert.equal(keys.length, n, `expected ${n} keys, got ${keys.length}`);
+  }
+});
+
+test('resequenced keys are unique', () => {
+  for (const n of RESEQUENCE_SIZES) {
+    const keys = resequence(new Array(n).fill(''));
+    assert.equal(new Set(keys).size, keys.length, `duplicate keys for n=${n}`);
+  }
+});
+
+test('resequenced keys are in strictly increasing order', () => {
+  for (const n of RESEQUENCE_SIZES) {
+    const keys = resequence(new Array(n).fill(''));
+    for (let i = 1; i < keys.length; i++) {
+      assert.ok(keys[i] > keys[i - 1], `not strictly increasing at index ${i} for n=${n}`);
+    }
+  }
+});
+
+test('resequenced keys leave room between every adjacent pair', () => {
+  for (const n of RESEQUENCE_SIZES) {
+    const keys = resequence(new Array(n).fill(''));
+    for (let i = 0; i + 1 < keys.length; i++) {
+      const mid = keyBetween(keys[i], keys[i + 1]);
+      assert.ok(mid !== null, `no room between ${keys[i]} and ${keys[i + 1]} for n=${n}`);
+      assert.ok(mid > keys[i] && mid < keys[i + 1], `${mid} not between ${keys[i]} and ${keys[i + 1]}`);
+    }
+  }
+});
+
+test('resequenced keys leave room before the first key', () => {
+  for (const n of RESEQUENCE_SIZES) {
+    if (n === 0) continue;
+    const keys = resequence(new Array(n).fill(''));
+    const before = keyBetween('', keys[0]);
+    assert.ok(before !== null, `no room before first key for n=${n}`);
+    assert.ok(before < keys[0], `${before} not before ${keys[0]}`);
+  }
+});
