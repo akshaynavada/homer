@@ -137,21 +137,76 @@ export class Project {
     const roots = this.meta.get('roots');
     const existing = roots && roots.get(name);
     if (existing) return existing;
-    const id = makeId();
+    // Create the node first, then use its actual generated ID
+    const nodeId = this.createNode({ type: 'folder', title: name, parentId: null });
+    // Store the actual node ID in the roots map
     Y.transact(this.doc, () => {
       if (!this.meta.get('roots')) this.meta.set('roots', new Y.Map());
-      this.meta.get('roots').set(name, id);
+      this.meta.get('roots').set(name, nodeId);
     });
-    this.createNode({ type: 'folder', title: name, parentId: null });
-    // The created node's parentId is null; mark it as a named root.
-    const meta = this.nodes.get(id);
+    // Mark it as a named root
+    const meta = this.nodes.get(nodeId);
     if (meta) meta.set('rootName', name);
-    return id;
+    return nodeId;
   }
 
   rootIdByName(name) {
     const roots = this.meta.get('roots');
     return roots ? roots.get(name) : null;
+  }
+
+  // ---- project API ----
+
+  // Create a document node. When parentId is undefined/null the document
+  // lands under the "Draft" root, which is created on demand. Returns the id.
+  addDocument(title, parentId, text = '') {
+    const parent = parentId === undefined || parentId === null
+      ? this.ensureRoot('Draft')
+      : parentId;
+    return this.createNode({ type: 'document', parentId: parent, title, text });
+  }
+
+  // Create a folder node. Same parentId semantics as addDocument. Returns the id.
+  addFolder(title, parentId) {
+    const parent = parentId === undefined || parentId === null
+      ? this.ensureRoot('Draft')
+      : parentId;
+    return this.createNode({ type: 'folder', parentId: parent, title });
+  }
+
+  // Plain-object snapshot: { meta: {...}, nodes: [...] }. JSON-stringifiable.
+  toJSON() {
+    const nodes = [];
+    for (const [id, meta] of this.nodes.entries()) {
+      const m = meta && typeof meta.toJSON === 'function' ? meta.toJSON() : {};
+      nodes.push({ id, title: m.title ?? '', parentId: m.parentId ?? null, type: m.type ?? 'document', text: this.content(id) });
+    }
+    return { meta: { title: this.meta.get('title') || 'Untitled' }, nodes };
+  }
+
+  // Rebuild a Project from a toJSON() payload. Empty/invalid input yields an
+  // empty but fully usable Project (no throw).
+  static fromJSON(data) {
+    const p = new Project();
+    if (!data || typeof data !== 'object') return p;
+    const meta = data.meta || {};
+    if (typeof meta.title === 'string' && meta.title) {
+      Y.transact(p.doc, () => p.meta.set('title', meta.title));
+    }
+    const nodes = Array.isArray(data.nodes) ? data.nodes : [];
+    const idMap = new Map(); // original id -> restored id
+    for (const n of nodes) {
+      if (!n || typeof n !== 'object') continue;
+      const parentId = n.parentId == null ? null : (idMap.has(String(n.parentId)) ? idMap.get(String(n.parentId)) : null);
+      const newId = p.createNode({
+        type: n.type || 'document',
+        parentId,
+        title: n.title ?? '',
+        text: typeof n.text === 'string' ? n.text : '',
+      });
+      if (n.id != null) idMap.set(String(n.id), newId);
+    }
+    return p;
   }
 
   // ---- content ----

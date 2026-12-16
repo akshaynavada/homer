@@ -100,3 +100,103 @@ test('two projects converge through localUpdate/applyRemote', () => {
   for (const n of b.childrenOf(null)) assert.equal(a.content(n.id), b.content(n.id));
   assert.ok(aNode && bNode);
 });
+
+// --- Project API: addDocument / addFolder / toJSON / fromJSON ---
+
+function findNodeByTitle(proj, title) {
+  const walk = (parentId) => {
+    for (const n of proj.childrenOf(parentId)) {
+      if (n.title === title) return n;
+      const found = walk(n.id);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(null);
+}
+
+function treeSnapshot(proj) {
+  const walk = (parentId) => proj.childrenOf(parentId).map((n) => ({
+    title: n.title,
+    type: n.type,
+    text: proj.content(n.id),
+    children: n.type === 'folder' ? walk(n.id) : [],
+  }));
+  return walk(null);
+}
+
+test('addDocument creates a document under the Draft root when parentId is undefined', () => {
+  const p = new Project();
+  const id = p.addDocument('Chapter One', undefined, 'The morning broke cold.');
+  const node = p.getNode(id);
+  assert.ok(node, 'addDocument must create a node');
+  assert.equal(node.title, 'Chapter One');
+  assert.equal(node.type, 'document');
+  assert.ok(p.rootIdByName('Draft'), 'Draft root must be created when missing');
+  assert.equal(node.parentId, p.rootIdByName('Draft'), 'document must live under the Draft root');
+  assert.equal(p.content(id), 'The morning broke cold.');
+});
+
+test('addDocument honors an explicit parentId', () => {
+  const p = new Project();
+  const folder = p.addFolder('Notes');
+  const id = p.addDocument('Inside Notes', folder, 'hello');
+  assert.equal(p.getNode(id).parentId, folder);
+  assert.equal(p.content(id), 'hello');
+});
+
+test('addFolder creates folder nodes under Draft by default', () => {
+  const p = new Project();
+  const id = p.addFolder('Act Two');
+  const node = p.getNode(id);
+  assert.ok(node, 'addFolder must create a node');
+  assert.equal(node.type, 'folder');
+  assert.equal(node.title, 'Act Two');
+  assert.equal(node.parentId, p.rootIdByName('Draft'), 'folder must live under the Draft root');
+});
+
+test('toJSON output is stringifiable and contains a meta key', () => {
+  const p = new Project();
+  p.addDocument('Doc', undefined, 'text');
+  const str = JSON.stringify(p.toJSON());
+  assert.ok(typeof str === 'string' && str.length > 0, 'JSON.stringify(toJSON()) must not throw');
+  const parsed = JSON.parse(str);
+  assert.ok(parsed && typeof parsed === 'object', 'toJSON result must be plain JSON');
+  assert.ok('meta' in parsed, 'toJSON result must contain a meta key');
+});
+
+test('toJSON/fromJSON round-trips the whole tree', () => {
+  const p = new Project();
+  const folder = p.addFolder('World');
+  p.addDocument('Scene A', folder, 'alpha');
+  p.addDocument('Scene B', folder, 'beta');
+  p.addDocument('Top level', undefined, 'gamma');
+
+  const restored = Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON())));
+  assert.deepEqual(treeSnapshot(restored), treeSnapshot(p));
+});
+
+test('edits work on a restored project', () => {
+  const p = new Project();
+  p.addDocument('Doc', undefined, 'hello world');
+  const restored = Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON())));
+
+  const node = findNodeByTitle(restored, 'Doc');
+  assert.ok(node, 'restored project must contain the original document');
+  restored.applyTextChange(node.id, restored.content(node.id), restored.content(node.id) + ' — edited');
+  assert.ok(restored.content(node.id).endsWith('— edited'), 'applyTextChange must work after restore');
+
+  const added = restored.addDocument('Chapter Two', undefined, 'again');
+  assert.ok(restored.getNode(added), 'addDocument must work after restore');
+  assert.equal(restored.getNode(added).type, 'document');
+});
+
+test('fromJSON on empty or null input returns an empty usable project', () => {
+  for (const input of [{}, null]) {
+    const p = Project.fromJSON(input);
+    assert.ok(p instanceof Project, 'fromJSON must return a Project');
+    assert.equal(p.childrenOf(null).length, 0, 'restored project must start empty');
+    const id = p.addDocument('Fresh start', undefined, 'text');
+    assert.ok(p.getNode(id), 'a fromJSON({}) project must still be usable');
+  }
+});
