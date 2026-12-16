@@ -181,7 +181,14 @@ export class Project {
       const m = meta && typeof meta.toJSON === 'function' ? meta.toJSON() : {};
       nodes.push({ id, title: m.title ?? '', parentId: m.parentId ?? null, type: m.type ?? 'document', text: this.content(id) });
     }
-    return { meta: { title: this.meta.get('title') || 'Untitled' }, nodes };
+    // Named roots (Draft, ...) travel with the snapshot so fromJSON() can
+    // restore them and rootIdByName() keeps working after a round trip.
+    const roots = {};
+    const rootsMap = this.meta.get('roots');
+    if (rootsMap) {
+      for (const [name, id] of rootsMap.entries()) roots[name] = id;
+    }
+    return { meta: { title: this.meta.get('title') || 'Untitled', roots }, nodes };
   }
 
   // Rebuild a Project from a toJSON() payload. Empty/invalid input yields an
@@ -205,6 +212,21 @@ export class Project {
         text: typeof n.text === 'string' ? n.text : '',
       });
       if (n.id != null) idMap.set(String(n.id), newId);
+    }
+    // Restore named roots so rootIdByName()/addDocument() behave the same
+    // as before the round trip. Entries pointing at nodes missing from the
+    // payload are skipped; payloads without roots simply leave none set.
+    const roots = meta.roots;
+    if (roots && typeof roots === 'object') {
+      Y.transact(p.doc, () => {
+        let r = p.meta.get('roots');
+        if (!r) { r = new Y.Map(); p.meta.set('roots', r); }
+        for (const [name, id] of Object.entries(roots)) {
+          if (id == null) continue;
+          const restoredId = idMap.get(String(id));
+          if (restoredId != null) r.set(name, restoredId);
+        }
+      });
     }
     return p;
   }

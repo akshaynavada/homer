@@ -200,3 +200,37 @@ test('fromJSON on empty or null input returns an empty usable project', () => {
     assert.ok(p.getNode(id), 'a fromJSON({}) project must still be usable');
   }
 });
+
+// --- Named roots survive toJSON/fromJSON round trip (task t_07e3fc01) ---
+
+test('round trip keeps named roots resolvable', () => {
+  const p = new Project();
+  p.ensureRoot('Draft');
+  const restored = Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON())));
+  const restoredDraft = restored.rootIdByName('Draft');
+  assert.ok(restoredDraft, 'rootIdByName("Draft") must return the existing Draft id after round trip');
+  const node = restored.getNode(restoredDraft);
+  assert.ok(node, 'the resolved id must point at a real node');
+  assert.equal(node.title, 'Draft');
+});
+
+test('after round trip addDocument lands under the single restored Draft root', () => {
+  const p = new Project();
+  p.ensureRoot('Draft');
+  const restored = Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON())));
+  const draftId = restored.rootIdByName('Draft');
+  assert.ok(draftId, 'Draft must still be a known root after restore');
+  const added = restored.addDocument('x');
+  assert.equal(restored.getNode(added).parentId, draftId, 'new document must be inside the restored Draft root');
+  const draftNodes = restored.childrenOf(null).filter((n) => n.title === 'Draft');
+  assert.equal(draftNodes.length, 1, 'exactly one root named Draft');
+});
+
+test('a project with no roots round-trips without error', () => {
+  const p = new Project();
+  p.createNode({ title: 'Orphan doc', text: 'hello' });
+  let restored;
+  assert.doesNotThrow(() => { restored = Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON()))); });
+  assert.ok(restored, 'fromJSON must return a project');
+  assert.equal(restored.childrenOf(null).length, 1);
+});
