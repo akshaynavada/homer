@@ -49,16 +49,18 @@ export class Project {
   createNode({ type = 'document', parentId = null, title = '', text = '' } = {}) {
     const id = makeId();
     const key = this._nextOrderKey(parentId);
-    this.nodes.set(id, {
-      orderKey: key,
-      parentId: parentId || null,
-      type,
-      title,
-      synopsis: '',
-      label: 'None',
-      status: 'To Do',
-      wordTarget: 0,
-    });
+    // Metadata lives in a nested Y.Map so every field is readable via
+    // getNode().toJSON() and editable via map.set() after the fact.
+    const meta = new Y.Map();
+    meta.set('orderKey', key);
+    meta.set('parentId', parentId || null);
+    meta.set('type', type);
+    meta.set('title', title);
+    meta.set('synopsis', '');
+    meta.set('label', 'None');
+    meta.set('status', 'To Do');
+    meta.set('wordTarget', 0);
+    this.nodes.set(id, meta);
     const body = new Y.Text();
     this.bodies.set(id, body);
     if (text) body.insert(0, text);
@@ -78,7 +80,7 @@ export class Project {
     const trash = this.ensureRoot('Trash');
     Y.transact(this.doc, () => {
       const meta = this.nodes.get(id);
-      if (meta) { meta.parentId = trash; meta.orderKey = this._nextOrderKey(trash); }
+      if (meta) { meta.set('parentId', trash); meta.set('orderKey', this._nextOrderKey(trash)); }
     });
     this.emit('node:delete', { id });
   }
@@ -126,7 +128,7 @@ export class Project {
     }
     Y.transact(this.doc, () => {
       const meta = this.nodes.get(id);
-      if (meta) { meta.parentId = targetParent; meta.orderKey = key; }
+      if (meta) { meta.set('parentId', targetParent); meta.set('orderKey', key); }
     });
     this.emit('node:move', { id, parentId: targetParent, orderKey: key });
   }
