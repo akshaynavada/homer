@@ -266,3 +266,35 @@ test('a document with no metadata round-trips without "undefined" strings', () =
   }
   assert.ok(!JSON.stringify(restored.toJSON()).includes('undefined'), 'toJSON output must not contain "undefined"');
 });
+
+// --- Sibling order survives toJSON/fromJSON round trip (task t_05e1e1e3) ---
+
+test('sibling order created then reordered survives a round trip', () => {
+  const p = new Project();
+  const x = p.addDocument('x');
+  const y = p.addDocument('y');
+  const z = p.addDocument('z');
+  p.moveNode(z, { beforeId: x });
+
+  // Precondition: moving z before x yields the order z, x, y.
+  const before = p.childrenOf(p.rootIdByName('Draft')).map((n) => n.title);
+  assert.deepEqual(before, ['z', 'x', 'y'], 'precondition: z sits before x');
+
+  const restored = Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON())));
+  const after = restored.childrenOf(restored.rootIdByName('Draft')).map((n) => n.title);
+  assert.deepEqual(after, ['z', 'x', 'y'], 'round trip must keep z before x');
+});
+
+test('sibling order with no moves is unchanged after a round trip', () => {
+  const p = new Project();
+  const x = p.addDocument('x');
+  const y = p.addDocument('y');
+  const z = p.addDocument('z');
+
+  const before = p.childrenOf(p.rootIdByName('Draft')).map((n) => n.title);
+  assert.deepEqual(before, ['x', 'y', 'z'], 'precondition: creation order');
+
+  const restored = Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON())));
+  const after = restored.childrenOf(restored.rootIdByName('Draft')).map((n) => n.title);
+  assert.deepEqual(after, ['x', 'y', 'z'], 'untouched order must survive the round trip');
+});
