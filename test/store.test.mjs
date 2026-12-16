@@ -234,3 +234,35 @@ test('a project with no roots round-trips without error', () => {
   assert.ok(restored, 'fromJSON must return a project');
   assert.equal(restored.childrenOf(null).length, 1);
 });
+
+// --- Document metadata survives toJSON/fromJSON (task t_5e6f96cb) ---
+
+test('toJSON/fromJSON keeps synopsis, label and status on a document', () => {
+  const p = new Project();
+  const id = p.addDocument('Chapter One', undefined, 'The morning broke cold.');
+  const meta = p.nodes.get(id);
+  meta.set('synopsis', 'A terse opening scene');
+  meta.set('label', 'POV');
+  meta.set('status', 'Draft');
+
+  const restored = Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON())));
+  const node = findNodeByTitle(restored, 'Chapter One');
+  assert.ok(node, 'restored project must contain the document');
+  assert.equal(node.synopsis, 'A terse opening scene');
+  assert.equal(node.label, 'POV');
+  assert.equal(node.status, 'Draft');
+});
+
+test('a document with no metadata round-trips without "undefined" strings', () => {
+  const p = new Project();
+  const id = p.addDocument('Plain Doc', undefined, 'body text');
+  // synopsis/label/status are never set on this document.
+
+  const restored = Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON())));
+  const node = findNodeByTitle(restored, 'Plain Doc');
+  assert.ok(node, 'restored project must contain the document');
+  for (const field of ['synopsis', 'label', 'status']) {
+    assert.notEqual(node[field], 'undefined', `${field} must never be the string "undefined"`);
+  }
+  assert.ok(!JSON.stringify(restored.toJSON()).includes('undefined'), 'toJSON output must not contain "undefined"');
+});

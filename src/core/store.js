@@ -179,7 +179,8 @@ export class Project {
     const nodes = [];
     for (const [id, meta] of this.nodes.entries()) {
       const m = meta && typeof meta.toJSON === 'function' ? meta.toJSON() : {};
-      nodes.push({ id, title: m.title ?? '', parentId: m.parentId ?? null, type: m.type ?? 'document', text: this.content(id) });
+      nodes.push({ id, title: m.title ?? '', parentId: m.parentId ?? null, type: m.type ?? 'document', text: this.content(id),
+        synopsis: m.synopsis ?? '', label: m.label ?? 'None', status: m.status ?? 'To Do' });
     }
     // Named roots (Draft, ...) travel with the snapshot so fromJSON() can
     // restore them and rootIdByName() keeps working after a round trip.
@@ -211,6 +212,17 @@ export class Project {
         title: n.title ?? '',
         text: typeof n.text === 'string' ? n.text : '',
       });
+      // Carry synopsis/label/status over so metadata set before a round trip
+      // is still present afterwards. Only strings are applied, so a field the
+      // payload lacks stays unset instead of becoming the string "undefined".
+      const meta = p.nodes.get(newId);
+      if (meta) {
+        Y.transact(p.doc, () => {
+          if (typeof n.synopsis === 'string') meta.set('synopsis', n.synopsis);
+          if (typeof n.label === 'string') meta.set('label', n.label);
+          if (typeof n.status === 'string') meta.set('status', n.status);
+        });
+      }
       if (n.id != null) idMap.set(String(n.id), newId);
     }
     // Restore named roots so rootIdByName()/addDocument() behave the same
