@@ -7,7 +7,6 @@ import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import Underline from '@tiptap/extension-underline';
 import Image from '@tiptap/extension-image';
-import { YAwareness } from 'y-prosemirror';
 import { MARKUP } from '../core/schema.js';
 
 // Marker strings so a TipTap mark maps back to the plain-text convention.
