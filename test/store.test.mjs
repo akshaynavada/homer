@@ -296,5 +296,50 @@ test('sibling order with no moves is unchanged after a round trip', () => {
 
   const restored = Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON())));
   const after = restored.childrenOf(restored.rootIdByName('Draft')).map((n) => n.title);
-  assert.deepEqual(after, ['x', 'y', 'z'], 'untouched order must survive the round trip');
+  assert.deepEqual(after, before, 'untouched order must survive the round trip');
+});
+
+// --- Nesting survives toJSON/fromJSON round trip (task t_593c503c) ---
+
+test('nesting survives a round trip when a child is saved before its parent', () => {
+  const p = new Project();
+  const f1 = p.addFolder('F1'); // folder under Draft
+  const d = p.addDocument('d', f1, 'body'); // document inside F1
+  const f2 = p.addFolder('F2'); // folder under Draft
+  p.moveNode(f1, { parentId: f2 }); // F1 moves into F2
+
+  const data = p.toJSON();
+  // Save with the child listed before its parent, so the saved list order
+  // alone must not decide where nodes end up.
+  const byId = new Map(data.nodes.map((n) => [n.id, n]));
+  const saved = JSON.parse(JSON.stringify({
+    meta: data.meta,
+    nodes: [byId.get(d), byId.get(f1), byId.get(f2)],
+  }));
+
+  const restored = Project.fromJSON(saved);
+  const rF1 = findNodeByTitle(restored, 'F1');
+  const rF2 = findNodeByTitle(restored, 'F2');
+  const rD = findNodeByTitle(restored, 'd');
+  assert.ok(rF1 && rF2 && rD, 'every node must survive the round trip');
+  assert.equal(rD.parentId, rF1.id, 'd must stay inside F1');
+  assert.equal(rF1.parentId, rF2.id, 'F1 must stay inside F2');
+});
+
+test('a saved node whose parent id does not exist lands under Draft', () => {
+  const p = new Project();
+  const d = p.addDocument('lonely', undefined, 'hello');
+  const saved = JSON.parse(JSON.stringify(p.toJSON()));
+  // Point the node at a parent id that is not anywhere in the saved list.
+  saved.nodes.find((n) => n.id === d).parentId = 'no-such-node';
+
+  let restored;
+  assert.doesNotThrow(() => { restored = Project.fromJSON(saved); });
+  const node = findNodeByTitle(restored, 'lonely');
+  assert.ok(node, 'a node with a missing parent must not be lost');
+  assert.equal(
+    node.parentId,
+    restored.rootIdByName('Draft'),
+    'a node with a dangling parent must sit under Draft'
+  );
 });

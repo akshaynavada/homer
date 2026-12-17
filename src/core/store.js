@@ -205,32 +205,20 @@ export class Project {
     }
     const nodes = Array.isArray(data.nodes) ? data.nodes : [];
     const idMap = new Map(); // original id -> restored id
+    // First pass: create every node without a parent so a node saved before
+    // its parent is not orphaned by list order.
     for (const n of nodes) {
       if (!n || typeof n !== 'object') continue;
-      const parentId = n.parentId == null ? null : (idMap.has(String(n.parentId)) ? idMap.get(String(n.parentId)) : null);
       const newId = p.createNode({
         type: n.type || 'document',
-        parentId,
         title: n.title ?? '',
         text: typeof n.text === 'string' ? n.text : '',
       });
-      // Carry orderKey over so the sibling order established before the round
-      // trip is reproduced by childrenOf() afterwards. Only applied when the
-      // payload carries a real key, so a node without one keeps createNode's key.
-      const meta = p.nodes.get(newId);
-      if (meta) {
-        Y.transact(p.doc, () => {
-          if (typeof n.orderKey === 'string' && n.orderKey) meta.set('orderKey', n.orderKey);
-          if (typeof n.synopsis === 'string') meta.set('synopsis', n.synopsis);
-          if (typeof n.label === 'string') meta.set('label', n.label);
-          if (typeof n.status === 'string') meta.set('status', n.status);
-        });
-      }
       if (n.id != null) idMap.set(String(n.id), newId);
     }
-    // Restore named roots so rootIdByName()/addDocument() behave the same
-    // as before the round trip. Entries pointing at nodes missing from the
-    // payload are skipped; payloads without roots simply leave none set.
+    // Restore named roots next so rootIdByName()/addDocument() behave the same as
+    // before the round trip, and so the Draft fallback below resolves to that root.
+    // Entries pointing at nodes missing from the payload are skipped.
     const roots = meta.roots;
     if (roots && typeof roots === 'object') {
       Y.transact(p.doc, () => {
@@ -243,6 +231,25 @@ export class Project {
         }
       });
     }
+    // Second pass: attach parents. A parentId pointing at a node absent from
+    // the payload falls back to the Draft root so the node is neither lost nor fatal.
+    Y.transact(p.doc, () => {
+      for (const n of nodes) {
+        if (!n || typeof n !== 'object') continue;
+        const newId = idMap.get(String(n.id));
+        if (newId == null) continue;
+        const meta = p.nodes.get(newId);
+        if (!meta) continue;
+        if (n.parentId !== undefined && n.parentId !== null) {
+          const mapped = idMap.get(String(n.parentId));
+          meta.set('parentId', mapped != null ? mapped : p.ensureRoot('Draft'));
+        }
+        if (typeof n.orderKey === 'string' && n.orderKey) meta.set('orderKey', n.orderKey);
+        if (typeof n.synopsis === 'string') meta.set('synopsis', n.synopsis);
+        if (typeof n.label === 'string') meta.set('label', n.label);
+        if (typeof n.status === 'string') meta.set('status', n.status);
+      }
+    });
     return p;
   }
 
