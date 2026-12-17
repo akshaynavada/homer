@@ -137,21 +137,120 @@ export class Project {
     const roots = this.meta.get('roots');
     const existing = roots && roots.get(name);
     if (existing) return existing;
-    const id = makeId();
+    // Create the node first, then use its actual generated ID
+    const nodeId = this.createNode({ type: 'folder', title: name, parentId: null });
+    // Store the actual node ID in the roots map
     Y.transact(this.doc, () => {
       if (!this.meta.get('roots')) this.meta.set('roots', new Y.Map());
-      this.meta.get('roots').set(name, id);
+      this.meta.get('roots').set(name, nodeId);
     });
-    this.createNode({ type: 'folder', title: name, parentId: null });
-    // The created node's parentId is null; mark it as a named root.
-    const meta = this.nodes.get(id);
+    // Mark it as a named root
+    const meta = this.nodes.get(nodeId);
     if (meta) meta.set('rootName', name);
-    return id;
+    return nodeId;
   }
 
   rootIdByName(name) {
     const roots = this.meta.get('roots');
     return roots ? roots.get(name) : null;
+  }
+
+  // ---- project API ----
+
+  // Create a document node. When parentId is undefined/null the document
+  // lands under the "Draft" root, which is created on demand. Returns the id.
+  addDocument(title, parentId, text = '') {
+    const parent = parentId === undefined || parentId === null
+      ? this.ensureRoot('Draft')
+      : parentId;
+    return this.createNode({ type: 'document', parentId: parent, title, text });
+  }
+
+  // Create a folder node. Same parentId semantics as addDocument. Returns the id.
+  addFolder(title, parentId) {
+    const parent = parentId === undefined || parentId === null
+      ? this.ensureRoot('Draft')
+      : parentId;
+    return this.createNode({ type: 'folder', parentId: parent, title });
+  }
+
+  // Plain-object snapshot: { meta: {...}, nodes: [...] }. JSON-stringifiable.
+  toJSON() {
+    const nodes = [];
+    for (const [id, meta] of this.nodes.entries()) {
+      const m = meta && typeof meta.toJSON === 'function' ? meta.toJSON() : {};
+      // orderKey travels with the snapshot so fromJSON() can rebuild the
+      // exact sibling order instead of falling back to array/insertion order.
+      nodes.push({ id, title: m.title ?? '', parentId: m.parentId ?? null, type: m.type ?? 'document', text: this.content(id),
+        orderKey: m.orderKey ?? '', synopsis: m.synopsis ?? '', label: m.label ?? 'None', status: m.status ?? 'To Do' });
+    }
+    // Named roots (Draft, ...) travel with the snapshot so fromJSON() can
+    // restore them and rootIdByName() keeps working after a round trip.
+    const roots = {};
+    const rootsMap = this.meta.get('roots');
+    if (rootsMap) {
+      for (const [name, id] of rootsMap.entries()) roots[name] = id;
+    }
+    return { meta: { title: this.meta.get('title') || 'Untitled', roots }, nodes };
+  }
+
+  // Rebuild a Project from a toJSON() payload. Empty/invalid input yields an
+  // empty but fully usable Project (no throw).
+  static fromJSON(data) {
+    const p = new Project();
+    if (!data || typeof data !== 'object') return p;
+    const meta = data.meta || {};
+    if (typeof meta.title === 'string' && meta.title) {
+      Y.transact(p.doc, () => p.meta.set('title', meta.title));
+    }
+    const nodes = Array.isArray(data.nodes) ? data.nodes : [];
+    const idMap = new Map(); // original id -> restored id
+    // First pass: create every node without a parent so a node saved before
+    // its parent is not orphaned by list order.
+    for (const n of nodes) {
+      if (!n || typeof n !== 'object') continue;
+      const newId = p.createNode({
+        type: n.type || 'document',
+        title: n.title ?? '',
+        text: typeof n.text === 'string' ? n.text : '',
+      });
+      if (n.id != null) idMap.set(String(n.id), newId);
+    }
+    // Restore named roots next so rootIdByName()/addDocument() behave the same as
+    // before the round trip, and so the Draft fallback below resolves to that root.
+    // Entries pointing at nodes missing from the payload are skipped.
+    const roots = meta.roots;
+    if (roots && typeof roots === 'object') {
+      Y.transact(p.doc, () => {
+        let r = p.meta.get('roots');
+        if (!r) { r = new Y.Map(); p.meta.set('roots', r); }
+        for (const [name, id] of Object.entries(roots)) {
+          if (id == null) continue;
+          const restoredId = idMap.get(String(id));
+          if (restoredId != null) r.set(name, restoredId);
+        }
+      });
+    }
+    // Second pass: attach parents. A parentId pointing at a node absent from
+    // the payload falls back to the Draft root so the node is neither lost nor fatal.
+    Y.transact(p.doc, () => {
+      for (const n of nodes) {
+        if (!n || typeof n !== 'object') continue;
+        const newId = idMap.get(String(n.id));
+        if (newId == null) continue;
+        const meta = p.nodes.get(newId);
+        if (!meta) continue;
+        if (n.parentId !== undefined && n.parentId !== null) {
+          const mapped = idMap.get(String(n.parentId));
+          meta.set('parentId', mapped != null ? mapped : p.ensureRoot('Draft'));
+        }
+        if (typeof n.orderKey === 'string' && n.orderKey) meta.set('orderKey', n.orderKey);
+        if (typeof n.synopsis === 'string') meta.set('synopsis', n.synopsis);
+        if (typeof n.label === 'string') meta.set('label', n.label);
+        if (typeof n.status === 'string') meta.set('status', n.status);
+      }
+    });
+    return p;
   }
 
   // ---- content ----
