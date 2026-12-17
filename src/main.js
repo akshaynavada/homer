@@ -2,12 +2,13 @@
 // Composes the core store, views, editor, and feature modules (F1-F18)
 // into a running app. Loaded by index.html via dist/bundle.js.
 
-import { Project, wordCount, NODE_TYPES, MARKUP } from './core/schema.js';
-import { renderBinder } from './views/binder.js';
+import { Project } from './core/store.js';
+import { wordCount, NODE_TYPES, MARKUP } from './core/schema.js';
+import { BinderView } from './views/binder.js';
 import { CorkboardView } from './views/corkboard.js';
 import { OutlinerView } from './views/outliner.js';
 import { ContinuousView } from './views/continuous.js';
-import { InspectorPanel } from './views/inspector.js';
+import { InspectorView } from './views/inspector.js';
 import { createEditor } from './editor/editor.js';
 import { runCommand, bindKeyboard } from './editor/commands.js';
 import { Comments } from './comments/comments.js';
@@ -17,7 +18,7 @@ import { search, quickFilter } from './search/search.js';
 import { projectWordCount, setProjectTarget, projectTarget, renderProgress, updateFooter } from './targets/targets.js';
 import { toMarkdown, toDocx, toPdf, toEpub } from './export/presets.js';
 import { importFile } from './import/ingest.js';
-import { maybeBackup, listBackups, restoreBackup } from './backup/backups.js';
+import { maybeBackup, restoreBackup } from './backup/backups.js';
 import { listTemplates, loadTemplate } from './templates/templates.js';
 import { SyncClient } from './sync/client.js';
 
@@ -151,20 +152,13 @@ class App {
     if (this.view === 'continuous') {
       new ContinuousView(this.project, this.continuousEl).render(this.selectedId);
     }
-    new InspectorPanel(this.project, this.inspectorEl).render(this.selectedId);
+    new InspectorView(this.project, this.inspectorEl).render(this.selectedId);
     this.updateFooter();
   }
 
   renderBinder() {
-    renderBinder(this.project, this.binderEl, {
-      onSelect: (id) => this.select(id),
-      onAddDocument: () => this.addDocument(),
-      onAddFolder: () => this.addFolder(),
-      onContinuous: () => this.showView('continuous'),
-      onCorkboard: () => this.showView('corkboard'),
-      onOutline: () => this.showView('outline'),
-      onEditor: () => this.showView('editor'),
-    });
+    const binder = new BinderView(this.binderEl, this.project);
+    binder.render();
   }
 
   showView(name) {
